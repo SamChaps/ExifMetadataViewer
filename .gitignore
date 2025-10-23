@@ -1,0 +1,22 @@
+# Build outputs
+bin/
+obj/
+[Dd]ebug/
+[Rr]elease/
+x64/
+x86/
+arm64/
+
+# Visual Studio
+.vs/
+*.user
+*.suo
+
+# Output files created by the app
+resized_output.jpg
+exif_rotated_output.jpg
+
+# Windows
+Thumbs.db
+Desktop.ini
+

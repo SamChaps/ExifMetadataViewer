@@ -1,0 +1,10 @@
+{
+  "profiles": {
+    "ExifMetadataViewer (Package)": {
+      "commandName": "MsixPackage"
+    },
+    "ExifMetadataViewer (Unpackaged)": {
+      "commandName": "Project"
+    }
+  }
+}
