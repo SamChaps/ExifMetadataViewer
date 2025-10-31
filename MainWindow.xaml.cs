@@ -3,7 +3,9 @@ using Microsoft.UI.Xaml.Controls;
 using Microsoft.Windows.Storage.Pickers;
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using System.Threading.Tasks;
+using Windows.ApplicationModel.DataTransfer;
 using Windows.Graphics.Imaging;
 using Windows.Storage;
 using Windows.Storage.Streams;
@@ -13,7 +15,11 @@ namespace ExifMetadataViewer;
 public sealed partial class MainWindow : Window
 {
     private Dictionary<string, string> _originalMetadataDict = new();
-    private Dictionary<string, string> _resizedMetadataDict = new();
+    private Dictionary<string, string> _resultMetadataDict = new();
+    private List<MetadataItem> _originalMetadataList = new();
+    private List<MetadataItem> _resultMetadataList = new();
+    private string _originalFileType = "";
+    private string _resultFileType = "";
 
     public MainWindow()
     {
@@ -36,13 +42,18 @@ public sealed partial class MainWindow : Window
             var (decoder, inputStream) = await LoadImageAsync(storageFile);
             using (inputStream)
             {
-                await ReadAndDisplayMetadataAsync(decoder, OriginalMetadataList, _originalMetadataDict);
+                _originalFileType = GetCodecName(decoder.DecoderInformation.CodecId);
+                await ReadAndDisplayMetadataAsync(decoder, OriginalMetadataList, _originalMetadataDict, _originalMetadataList);
             }
 
             // Clear the other columns
-            ResizedMetadataList.ItemsSource = null;
+            _resultMetadataList.Clear();
+            ResultMetadataList.ItemsSource = null;
             DifferencesMetadataList.ItemsSource = null;
-            _resizedMetadataDict.Clear();
+            _resultMetadataDict.Clear();
+            _resultFileType = "";
+            
+            UpdateColumnHeaders();
 
             StatusText.Text = $"Viewing metadata for: {storageFile.Name}";
         }
@@ -52,7 +63,7 @@ public sealed partial class MainWindow : Window
         }
     }
 
-    private async void OnPickImageClick(object sender, RoutedEventArgs e)
+    private async void OnResizeImageClick(object sender, RoutedEventArgs e)
     {
         if (sender is not Button button) return;
 
@@ -68,8 +79,9 @@ public sealed partial class MainWindow : Window
             var (decoder, inputStream) = await LoadImageAsync(storageFile);
             using (inputStream)
             {
+                _originalFileType = GetCodecName(decoder.DecoderInformation.CodecId);
                 var originalMetadata = await decoder.BitmapProperties.GetPropertiesAsync(new List<string>());
-                await DisplayMetadataAsync(originalMetadata, OriginalMetadataList, _originalMetadataDict);
+                await DisplayMetadataAsync(originalMetadata, OriginalMetadataList, _originalMetadataDict, _originalMetadataList);
 
                 // Create output file and encode
                 var outputFile = await CreateOutputFileAsync(storageFile, "resized_output.jpg");
@@ -78,16 +90,17 @@ public sealed partial class MainWindow : Window
                 var encoder = await BitmapEncoder.CreateForTranscodingAsync(outputStream, decoder);
                 encoder.BitmapTransform.ScaledWidth = 800;
                 encoder.BitmapTransform.ScaledHeight = 600;
-                await encoder.BitmapProperties.SetPropertiesAsync(originalMetadata);
                 await encoder.FlushAsync();
 
                 // Read metadata from resized image
                 var (resizedDecoder, resizedStream) = await LoadImageAsync(outputFile);
                 using (resizedStream)
                 {
-                    await ReadAndDisplayMetadataAsync(resizedDecoder, ResizedMetadataList, _resizedMetadataDict);
+                    _resultFileType = GetCodecName(resizedDecoder.DecoderInformation.CodecId);
+                    await ReadAndDisplayMetadataAsync(resizedDecoder, ResultMetadataList, _resultMetadataDict, _resultMetadataList);
                 }
 
+                UpdateColumnHeaders();
                 DisplayDifferences();
                 StatusText.Text = $"Resized image saved to: {outputFile.Path}";
             }
@@ -115,8 +128,9 @@ public sealed partial class MainWindow : Window
             var (decoder, inputStream) = await LoadImageAsync(storageFile);
             using (inputStream)
             {
+                _originalFileType = GetCodecName(decoder.DecoderInformation.CodecId);
                 var originalMetadata = await decoder.BitmapProperties.GetPropertiesAsync(new List<string>());
-                await DisplayMetadataAsync(originalMetadata, OriginalMetadataList, _originalMetadataDict);
+                await DisplayMetadataAsync(originalMetadata, OriginalMetadataList, _originalMetadataDict, _originalMetadataList);
 
                 // Get current orientation
                 try
@@ -146,7 +160,6 @@ public sealed partial class MainWindow : Window
                 using var outputStream = await outputFile.OpenAsync(FileAccessMode.ReadWrite);
 
                 var encoder = await BitmapEncoder.CreateForTranscodingAsync(outputStream, decoder);
-                await encoder.BitmapProperties.SetPropertiesAsync(originalMetadata);
 
                 // Update ONLY the orientation EXIF tag
                 await encoder.BitmapProperties.SetPropertiesAsync(new[]
@@ -162,8 +175,11 @@ public sealed partial class MainWindow : Window
                 var (rotatedDecoder, rotatedStream) = await LoadImageAsync(outputFile);
                 using (rotatedStream)
                 {
-                    await ReadAndDisplayMetadataAsync(rotatedDecoder, ResizedMetadataList, _resizedMetadataDict);
+                    _resultFileType = GetCodecName(rotatedDecoder.DecoderInformation.CodecId);
+                    await ReadAndDisplayMetadataAsync(rotatedDecoder, ResultMetadataList, _resultMetadataDict, _resultMetadataList);
                 }
+
+                UpdateColumnHeaders();
 
                 DisplayDifferences();
                 StatusText.Text = $"EXIF rotated image saved to: {outputFile.Path} (Orientation: {currentOrientation} → {newOrientation})";
@@ -201,16 +217,19 @@ public sealed partial class MainWindow : Window
             var (decoder1, inputStream1) = await LoadImageAsync(storageFile1);
             using (inputStream1)
             {
-                await ReadAndDisplayMetadataAsync(decoder1, OriginalMetadataList, _originalMetadataDict);
+                _originalFileType = GetCodecName(decoder1.DecoderInformation.CodecId);
+                await ReadAndDisplayMetadataAsync(decoder1, OriginalMetadataList, _originalMetadataDict, _originalMetadataList);
             }
 
             // Read second image metadata
             var (decoder2, inputStream2) = await LoadImageAsync(storageFile2);
             using (inputStream2)
             {
-                await ReadAndDisplayMetadataAsync(decoder2, ResizedMetadataList, _resizedMetadataDict);
+                _resultFileType = GetCodecName(decoder2.DecoderInformation.CodecId);
+                await ReadAndDisplayMetadataAsync(decoder2, ResultMetadataList, _resultMetadataDict, _resultMetadataList);
             }
 
+            UpdateColumnHeaders();
             DisplayDifferences();
             StatusText.Text = $"Comparing: {storageFile1.Path} vs {storageFile2.Path}";
         }
@@ -222,11 +241,92 @@ public sealed partial class MainWindow : Window
 
     private void DisplayDifferences()
     {
-        var differences = ExifMetadataComparer.CompareMetadata(_originalMetadataDict, _resizedMetadataDict);
+        var (differences, summary) = ExifMetadataComparer.CompareMetadata(_originalMetadataDict, _resultMetadataDict);
         DifferencesMetadataList.ItemsSource = differences;
+        DifferencesSummary.Text = summary;
     }
 
-    private async Task<StorageFile> PickImageFileAsync(Button button, string promptMessage = null)
+    private void OnCopyOriginalClick(object sender, RoutedEventArgs e)
+    {
+        CopyMetadataToClipboard(_originalMetadataList);
+    }
+
+    private void OnCopyResultClick(object sender, RoutedEventArgs e)
+    {
+        CopyMetadataToClipboard(_resultMetadataList);
+    }
+
+    private void OnCopyDifferencesClick(object sender, RoutedEventArgs e)
+    {
+        var (differences, summary) = ExifMetadataComparer.CompareMetadata(_originalMetadataDict, _resultMetadataDict);
+        CopyDifferencesToClipboard(differences, summary);
+    }
+
+    private void CopyMetadataToClipboard(List<MetadataItem> items)
+    {
+        if (items == null || !items.Any())
+        {
+            StatusText.Text = "No metadata to copy.";
+            return;
+        }
+
+        var lines = items.Select(item => 
+        {
+            if (string.IsNullOrEmpty(item.FriendlyName))
+                return $"{item.PropertyPath}: {item.Value}";
+            else
+                return $"{item.PropertyPath} ({item.FriendlyName}): {item.Value}";
+        });
+        
+        var text = string.Join(Environment.NewLine, lines);
+        
+        var dataPackage = new DataPackage();
+        dataPackage.SetText(text);
+        Clipboard.SetContent(dataPackage);
+        
+        StatusText.Text = $"Copied {items.Count} properties to clipboard.";
+    }
+    
+    private void CopyDifferencesToClipboard(List<DifferenceItem> differences, string summary)
+    {
+        if (differences == null || !differences.Any())
+        {
+            StatusText.Text = "No differences to copy.";
+            return;
+        }
+
+        var lines = new List<string> { summary, "" };
+        
+        foreach (var diff in differences)
+        {
+            var line = $"{diff.ChangeType}: {diff.PropertyPath}";
+            if (!string.IsNullOrEmpty(diff.FriendlyName) && diff.FriendlyName != diff.PropertyPath)
+            {
+                line += $" ({diff.FriendlyName})";
+            }
+            lines.Add(line);
+            
+            if (!string.IsNullOrEmpty(diff.OriginalValue))
+            {
+                lines.Add($"   Original: {diff.OriginalValue}");
+            }
+            if (!string.IsNullOrEmpty(diff.ModifiedValue))
+            {
+                lines.Add($"   Modified: {diff.ModifiedValue}");
+            }
+            lines.Add("");
+        }
+        
+        var text = string.Join(Environment.NewLine, lines);
+        
+        var dataPackage = new DataPackage();
+        dataPackage.SetText(text);
+        Clipboard.SetContent(dataPackage);
+        
+        StatusText.Text = $"Copied {differences.Count} differences to clipboard.";
+    }
+
+    private async Task<StorageFile?> PickImageFileAsync(Button button, string? promptMessage = null)
     {
         if (promptMessage != null)
         {
@@ -241,7 +341,9 @@ public sealed partial class MainWindow : Window
         picker.FileTypeFilter.Add(".png");
 
         var imageFile = await picker.PickSingleFileAsync();
-        return imageFile != null ? await StorageFile.GetFileFromPathAsync(imageFile.Path) : null;
+        if (imageFile == null) return null;
+        
+        return await StorageFile.GetFileFromPathAsync(imageFile.Path);
     }
 
     private static async Task<(BitmapDecoder decoder, IRandomAccessStream stream)> LoadImageAsync(StorageFile file)
@@ -253,17 +355,19 @@ public sealed partial class MainWindow : Window
 
     private static async Task ReadAndDisplayMetadataAsync(
         BitmapDecoder decoder, 
-        ItemsControl targetList, 
-        Dictionary<string, string> metadataDict)
+        ListView targetList, 
+        Dictionary<string, string> metadataDict,
+        List<MetadataItem> metadataList)
     {
         var metadata = await decoder.BitmapProperties.GetPropertiesAsync(new List<string>());
-        await DisplayMetadataAsync(metadata, targetList, metadataDict);
+        await DisplayMetadataAsync(metadata, targetList, metadataDict, metadataList);
     }
 
     private static async Task DisplayMetadataAsync(
         BitmapPropertySet metadata,
-        ItemsControl targetList,
-        Dictionary<string, string> metadataDict)
+        ListView targetList,
+        Dictionary<string, string> metadataDict,
+        List<MetadataItem> metadataList)
     {
         var (displayItems, dict) = await ExifMetadataReader.ReadMetadataAsync(metadata);
         
@@ -273,6 +377,9 @@ public sealed partial class MainWindow : Window
             metadataDict[kvp.Key] = kvp.Value;
         }
         
+        metadataList.Clear();
+        metadataList.AddRange(displayItems);
+        
         targetList.ItemsSource = displayItems;
     }
 
@@ -280,5 +387,30 @@ public sealed partial class MainWindow : Window
     {
         var parent = await sourceFile.GetParentAsync();
         return await parent.CreateFileAsync(outputFileName, CreationCollisionOption.ReplaceExisting);
+    }
+
+    private static string GetCodecName(Guid codecId)
+    {
+        if (codecId == BitmapDecoder.JpegDecoderId) return "JPEG";
+        if (codecId == BitmapDecoder.PngDecoderId) return "PNG";
+        if (codecId == BitmapDecoder.BmpDecoderId) return "BMP";
+        if (codecId == BitmapDecoder.GifDecoderId) return "GIF";
+        if (codecId == BitmapDecoder.TiffDecoderId) return "TIFF";
+        if (codecId == BitmapDecoder.JpegXRDecoderId) return "JPEG XR";
+        if (codecId == BitmapDecoder.IcoDecoderId) return "ICO";
+        if (codecId == BitmapDecoder.HeifDecoderId) return "HEIF";
+        if (codecId == BitmapDecoder.WebpDecoderId) return "WebP";
+        return "Unknown";
+    }
+
+    private void UpdateColumnHeaders()
+    {
+        LeftColumnHeader.Text = string.IsNullOrEmpty(_originalFileType) 
+            ? "First Image / Original:" 
+            : $"First Image / Original: ({_originalFileType})";
+        
+        RightColumnHeader.Text = string.IsNullOrEmpty(_resultFileType) 
+            ? "Second Image / Result:" 
+            : $"Second Image / Result: ({_resultFileType})";
     }
 }

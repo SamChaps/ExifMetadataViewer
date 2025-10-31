@@ -7,11 +7,11 @@ namespace ExifMetadataViewer;
 
 public static class ExifMetadataReader
 {
-    public static async Task<(List<string> displayItems, Dictionary<string, string> metadataDict)> ReadMetadataAsync(
+    public static async Task<(List<MetadataItem> displayItems, Dictionary<string, string> metadataDict)> ReadMetadataAsync(
         BitmapPropertySet metadata)
     {
         var metadataDict = new Dictionary<string, string>();
-        var items = new List<string>();
+        var items = new List<MetadataItem>();
         await ExpandMetadataRecursive(metadata, "", items, metadataDict);
         return (items, metadataDict);
     }
@@ -19,7 +19,7 @@ public static class ExifMetadataReader
     private static async Task ExpandMetadataRecursive(
         BitmapPropertySet metadata, 
         string prefix, 
-        List<string> items, 
+        List<MetadataItem> items, 
         Dictionary<string, string> metadataDict)
     {
         foreach (var kvp in metadata)
@@ -40,7 +40,14 @@ public static class ExifMetadataReader
                 }
                 catch (Exception ex)
                 {
-                    items.Add($"{ExifPropertyNameMapper.GetFriendlyName(currentPath)}: [Failed to expand] - {ex.Message}");
+                    string normalizedPath = ExifPropertyNameMapper.NormalizePath(currentPath);
+                    string friendlyName = ExifPropertyNameMapper.GetFriendlyName(normalizedPath);
+                    items.Add(new MetadataItem
+                    {
+                        PropertyPath = normalizedPath,
+                        FriendlyName = friendlyName,
+                        Value = $"[Failed to expand] - {ex.Message}"
+                    });
                 }
             }
             else
@@ -52,9 +59,15 @@ public static class ExifMetadataReader
                 // Skip certain technical metadata that's not useful
                 if (!ExifPropertyNameMapper.ShouldSkipProperty(normalizedPath))
                 {
-                    string displayText = $"{friendlyName}: {formattedValue}";
-                    items.Add(displayText);
-                    metadataDict[friendlyName] = formattedValue;
+                    items.Add(new MetadataItem
+                    {
+                        PropertyPath = normalizedPath,
+                        FriendlyName = friendlyName == normalizedPath ? "" : friendlyName,
+                        Value = formattedValue
+                    });
+                    
+                    // Store with raw path as key for comparisons
+                    metadataDict[normalizedPath] = formattedValue;
                 }
             }
         }

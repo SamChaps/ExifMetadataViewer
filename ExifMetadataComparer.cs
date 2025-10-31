@@ -1,14 +1,15 @@
+using System;
 using System.Collections.Generic;
 
 namespace ExifMetadataViewer;
 
 public static class ExifMetadataComparer
 {
-    public static List<string> CompareMetadata(
+    public static (List<DifferenceItem> items, string summary) CompareMetadata(
         Dictionary<string, string> originalMetadata,
         Dictionary<string, string> modifiedMetadata)
     {
-        var differences = new List<string>();
+        var differences = new List<DifferenceItem>();
         int removedCount = 0;
         int changedCount = 0;
         int addedCount = 0;
@@ -19,17 +20,28 @@ public static class ExifMetadataComparer
             if (!modifiedMetadata.ContainsKey(kvp.Key))
             {
                 removedCount++;
-                differences.Add($"❌ Removed: {kvp.Key}");
-                differences.Add($"   Original: {kvp.Value}");
-                differences.Add("");
+                string friendlyName = ExifPropertyNameMapper.GetFriendlyName(kvp.Key);
+                differences.Add(new DifferenceItem
+                {
+                    PropertyPath = kvp.Key,
+                    FriendlyName = friendlyName,
+                    ChangeType = "❌ Removed",
+                    OriginalValue = kvp.Value,
+                    ModifiedValue = ""
+                });
             }
             else if (modifiedMetadata[kvp.Key] != kvp.Value)
             {
                 changedCount++;
-                differences.Add($"⚠️ Changed: {kvp.Key}");
-                differences.Add($"   Original: {kvp.Value}");
-                differences.Add($"   Modified: {modifiedMetadata[kvp.Key]}");
-                differences.Add("");
+                string friendlyName = ExifPropertyNameMapper.GetFriendlyName(kvp.Key);
+                differences.Add(new DifferenceItem
+                {
+                    PropertyPath = kvp.Key,
+                    FriendlyName = friendlyName,
+                    ChangeType = "⚠️ Changed",
+                    OriginalValue = kvp.Value,
+                    ModifiedValue = modifiedMetadata[kvp.Key]
+                });
             }
         }
 
@@ -39,35 +51,42 @@ public static class ExifMetadataComparer
             if (!originalMetadata.ContainsKey(kvp.Key))
             {
                 addedCount++;
-                differences.Add($"➕ Added: {kvp.Key}");
-                differences.Add($"   Value: {kvp.Value}");
-                differences.Add("");
+                string friendlyName = ExifPropertyNameMapper.GetFriendlyName(kvp.Key);
+                differences.Add(new DifferenceItem
+                {
+                    PropertyPath = kvp.Key,
+                    FriendlyName = friendlyName,
+                    ChangeType = "➕ Added",
+                    OriginalValue = "",
+                    ModifiedValue = kvp.Value
+                });
             }
         }
 
+        string summary;
         if (differences.Count == 0)
         {
-            differences.Add("✅ No differences found - metadata preserved perfectly!");
+            summary = "✅ No differences found - metadata preserved perfectly!";
         }
         else
         {
-            // Add summary at the beginning
-            var summary = new List<string>
+            // Sort by change type: Removed, Changed, Added
+            differences.Sort((a, b) => 
             {
-                "📊 Summary:",
-                $"   {changedCount} property(ies) changed",
-                $"   {removedCount} property(ies) removed",
-                $"   {addedCount} property(ies) added",
-                "",
-                "ℹ️ Note: JFIF header changes (Density, Version) are normal",
-                "when re-encoding JPEG images.",
-                "",
-                "═══════════════════════════════════════",
-                ""
-            };
-            differences.InsertRange(0, summary);
+                int order1 = a.ChangeType.Contains("Removed") ? 0 : a.ChangeType.Contains("Changed") ? 1 : 2;
+                int order2 = b.ChangeType.Contains("Removed") ? 0 : b.ChangeType.Contains("Changed") ? 1 : 2;
+                
+                if (order1 != order2)
+                    return order1.CompareTo(order2);
+                
+                // Within same type, sort by property path
+                return string.Compare(a.PropertyPath, b.PropertyPath, StringComparison.Ordinal);
+            });
+            
+            summary = $"📊 Summary: {changedCount} changed, {removedCount} removed, {addedCount} added\n" +
+                      $"ℹ️ Note: JFIF header changes (Density, Version) are normal";
         }
 
-        return differences;
+        return (differences, summary);
     }
 }

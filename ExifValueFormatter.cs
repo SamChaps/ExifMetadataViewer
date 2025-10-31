@@ -6,7 +6,7 @@ namespace ExifMetadataViewer;
 
 public static class ExifValueFormatter
 {
-    public static string FormatPropertyValue(BitmapTypedValue typedValue)
+    public static string FormatPropertyValue(BitmapTypedValue? typedValue)
     {
         if (typedValue?.Value == null)
             return "null";
@@ -33,10 +33,10 @@ public static class ExifValueFormatter
         }
         else if (value is uint || value is ushort || value is byte || value is int || value is short)
         {
-            return value.ToString();
+            return value.ToString() ?? "null";
         }
 
-        return value.ToString();
+        return value.ToString() ?? "null";
     }
 
     private static string FormatUIntArray(uint[] uintArray)
